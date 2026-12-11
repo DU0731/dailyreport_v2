@@ -1,0 +1,1610 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>業務每日離店前確認與回報系統</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet" />
+  <style>
+    body {
+      font-family: 'Noto Sans TC', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+    .pulse-warn {
+      animation: pulseWarn 1.2s ease-in-out 2;
+    }
+    @keyframes pulseWarn {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.015); }
+    }
+  </style>
+  <script>
+    // =========================================================================
+    // 【全公司共用雲端設定】
+    // 部署至 GitHub Pages 後，若將 Google Apps Script Web App 網址填入下方，
+    // 所有業務開啟網頁即自動連線並同步後台最新設定，無需每人手動設定。
+    // =========================================================================
+    const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbzbhsS8frLwnHb71QoCBVmnnz0EgI3RUO7yGjfNHv0dBUG9d0ESdxpfjUTTouDdJvDcMQ/exec";
+  </script>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen pb-28">
+  <!-- 頂部導覽列 -->
+  <header class="bg-slate-900 text-white sticky top-0 z-30 shadow">
+    <div class="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
+      <div>
+        <h1 class="text-base sm:text-lg font-black tracking-wide">業務每日離店前確認與回報系統</h1>
+        <p id="syncStatusBar" class="text-xs text-slate-300">本機模式（可於公司後台綁定雲端自動同步）</p>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <button id="tabReportBtn" type="button" onclick="showView('report')" class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold bg-amber-400 text-slate-950">
+          業務回報
+        </button>
+        <button id="tabAdminBtn" type="button" onclick="requestAdminView()" class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold bg-slate-700 text-white hover:bg-slate-600">
+          🔒 公司後台
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ==================== 業務回報畫面 ==================== -->
+  <main id="reportView" class="max-w-3xl mx-auto px-4 pt-4 space-y-4">
+    <!-- 週期提醒橫幅 -->
+    <div id="cycleBanner" class="bg-white border border-slate-200 rounded-2xl p-3.5 shadow-sm">
+      <div class="flex items-center justify-between gap-2">
+        <span id="cycleBannerTitle" class="font-bold text-sm text-slate-800">載入日期中...</span>
+        <span id="cycleProgressBadge" class="text-xs font-bold px-2.5 py-1 rounded-full bg-slate-100 text-slate-700">0 / 0 完成</span>
+      </div>
+      <p id="cycleBannerDesc" class="text-xs text-slate-500 mt-1"></p>
+    </div>
+
+    <!-- 基本資訊 -->
+    <section class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
+      <div class="flex items-center justify-between">
+        <h2 class="font-bold text-sm text-slate-800">基本回報資訊</h2>
+        <div class="flex items-center gap-2">
+          <button id="manualSyncBtn" type="button" onclick="syncConfigFromCloud(true)" class="hidden text-xs font-bold text-indigo-600 hover:underline">
+            同步最新設定
+          </button>
+          <button type="button" onclick="resetReportForm()" class="text-xs text-slate-500 hover:text-rose-600 font-medium">
+            清空重填
+          </button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">補貨日期</label>
+          <input id="reportDate" type="date" onchange="onDateOrMetaChange()" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold bg-slate-50 focus:bg-white focus:outline-none focus:border-indigo-500" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">班別</label>
+          <select id="reportShift" onchange="onDateOrMetaChange()" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold bg-slate-50 focus:bg-white focus:outline-none focus:border-indigo-500">
+            <option value="早班">早班</option>
+            <option value="晚班">晚班</option>
+            <option value="全天">全天</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">填報人員</label>
+          <input id="reporterInput" type="text" oninput="onDateOrMetaChange()" placeholder="例如：琦" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold bg-slate-50 focus:bg-white focus:outline-none focus:border-indigo-500" />
+        </div>
+      </div>
+
+      <div>
+        <label class="block text-xs font-bold text-slate-600 mb-1">門市 / 整體備註（選填）</label>
+        <input id="storeNoteInput" type="text" oninput="onDateOrMetaChange()" placeholder="例如：公館店／今日兌幣機補滿" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-slate-50 focus:bg-white focus:outline-none focus:border-indigo-500" />
+      </div>
+    </section>
+
+    <!-- 動態確認項目清單 -->
+    <section id="checklistCards" class="space-y-3"></section>
+
+    <!-- 上傳完成後顯示的 LINE 回報文案與連結 -->
+    <section id="resultBox" class="hidden bg-emerald-50 border-2 border-emerald-500 rounded-2xl p-4 shadow-sm space-y-3">
+      <div class="flex items-center justify-between gap-2">
+        <h3 class="font-black text-sm text-emerald-900">✅ 今日資料已確認完成並產生回報連結</h3>
+        <button type="button" onclick="openReportDetailModal(lastCreatedReportId)" class="text-xs font-bold text-indigo-700 bg-white border border-indigo-200 px-2.5 py-1 rounded-lg hover:bg-indigo-50">
+          檢視回報網頁
+        </button>
+      </div>
+      <div class="text-xs bg-white rounded-xl p-2.5 border border-emerald-200 break-all">
+        <span class="font-bold text-slate-700">此次回報連結：</span>
+        <a id="generatedReportLink" href="#" target="_blank" class="text-indigo-600 underline"></a>
+      </div>
+      <textarea id="lineOutputTextarea" rows="11" readonly class="w-full rounded-xl bg-slate-900 text-slate-100 text-xs p-3 font-mono leading-relaxed focus:outline-none"></textarea>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <button type="button" onclick="copyLineOutput(false)" class="w-full py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold">
+          複製 LINE 回報格式
+        </button>
+        <button type="button" onclick="copyLineOutput(true)" class="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold">
+          複製並開啟 LINE
+        </button>
+      </div>
+    </section>
+  </main>
+
+  <!-- 底部固定上傳按鈕列 -->
+  <div id="bottomActionBar" class="fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur border-t border-slate-200 p-3 z-20">
+    <div class="max-w-3xl mx-auto flex gap-2">
+      <button id="uploadCloudBtn" type="button" onclick="submitReportToCloud()" class="flex-1 py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-sm shadow">
+        確認全部填完並上傳今日資料至雲端
+      </button>
+      <button id="bottomCopyBtn" type="button" onclick="copyLineOutput(false)" class="hidden py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow shrink-0">
+        複製回報
+      </button>
+    </div>
+  </div>
+
+  <!-- ==================== 公司後台畫面 ==================== -->
+  <main id="adminView" class="hidden max-w-3xl mx-auto px-4 pt-4 space-y-4">
+    <!-- 後台頂部控制列 -->
+    <div class="bg-slate-900 text-white rounded-2xl p-3.5 flex items-center justify-between gap-2">
+      <div>
+        <div class="font-bold text-sm">公司管理後台</div>
+        <div id="adminSyncHint" class="text-xs text-slate-300">設定修改後自動儲存，綁定雲端網址後可同步給所有業務</div>
+      </div>
+      <button type="button" onclick="lockAdminView()" class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold">
+        登出鎖定
+      </button>
+    </div>
+
+    <!-- 新增/編輯項目表單 -->
+    <section class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
+      <div class="flex items-center justify-between">
+        <h2 id="itemFormHeading" class="font-black text-sm text-slate-900">新增離店確認項目</h2>
+        <button id="cancelEditBtn" type="button" onclick="resetItemEditor()" class="hidden text-xs text-slate-500 hover:text-slate-800 underline">
+          取消編輯
+        </button>
+      </div>
+
+      <input id="editingItemId" type="hidden" />
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">標題 *</label>
+          <input id="itemTitleInput" type="text" placeholder="例如：對幣量" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">負責人員（選填）</label>
+          <input id="itemOwnerInput" type="text" placeholder="例如：琦" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+        </div>
+      </div>
+
+      <div>
+        <label class="block text-xs font-bold text-slate-600 mb-1">內容說明</label>
+        <input id="itemDescInput" type="text" placeholder="例如：照片上傳，確認兌幣機幣量" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">選項（以逗號分隔）</label>
+          <input id="itemOptionsInput" type="text" value="已完成, 今日無, 待處理" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">照片上傳</label>
+          <select id="itemPhotoRuleSelect" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white font-semibold">
+            <option value="required">須上傳照片(選執行必填)</option>
+            <option value="optional">選填照片(有拍可傳)</option>
+            <option value="none">不須上傳照片</option>
+            <option value="cycle_required">在遇到週期提醒時必須上傳照片</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- 週期提醒選項（複選週一～週日） -->
+      <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-bold text-slate-700">週期提醒選項（可複選週一至週日；未勾選則每天皆需填報）</span>
+          <button type="button" onclick="setCycleCheckboxes([])" class="text-xs text-indigo-600 font-bold hover:underline">清除勾選</button>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <label class="inline-flex items-center gap-1.5 text-xs font-bold bg-white border border-slate-300 px-2.5 py-1.5 rounded-lg cursor-pointer">
+            <input type="checkbox" class="cycle-day-checkbox" value="1" /> 週一
+          </label>
+          <label class="inline-flex items-center gap-1.5 text-xs font-bold bg-white border border-slate-300 px-2.5 py-1.5 rounded-lg cursor-pointer">
+            <input type="checkbox" class="cycle-day-checkbox" value="2" /> 週二
+          </label>
+          <label class="inline-flex items-center gap-1.5 text-xs font-bold bg-white border border-slate-300 px-2.5 py-1.5 rounded-lg cursor-pointer">
+            <input type="checkbox" class="cycle-day-checkbox" value="3" /> 週三
+          </label>
+          <label class="inline-flex items-center gap-1.5 text-xs font-bold bg-white border border-slate-300 px-2.5 py-1.5 rounded-lg cursor-pointer">
+            <input type="checkbox" class="cycle-day-checkbox" value="4" /> 週四
+          </label>
+          <label class="inline-flex items-center gap-1.5 text-xs font-bold bg-white border border-slate-300 px-2.5 py-1.5 rounded-lg cursor-pointer">
+            <input type="checkbox" class="cycle-day-checkbox" value="5" /> 週五
+          </label>
+          <label class="inline-flex items-center gap-1.5 text-xs font-bold bg-white border border-slate-300 px-2.5 py-1.5 rounded-lg cursor-pointer">
+            <input type="checkbox" class="cycle-day-checkbox" value="6" /> 週六
+          </label>
+          <label class="inline-flex items-center gap-1.5 text-xs font-bold bg-white border border-slate-300 px-2.5 py-1.5 rounded-lg cursor-pointer">
+            <input type="checkbox" class="cycle-day-checkbox" value="0" /> 週日
+          </label>
+        </div>
+        <p class="text-[11px] text-slate-500">若勾選特定星期（例如週三、週日），非該星期時業務端將不會跳出此項目。</p>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+        <button type="button" onclick="saveItemFromForm()" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold">
+          儲存項目
+        </button>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" onclick="restoreDefaultItems()" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold">
+            恢復預設11項
+          </button>
+          <button type="button" onclick="exportConfigFile()" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold">
+            匯出設定 JSON
+          </button>
+          <label class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer">
+            匯入設定 JSON
+            <input type="file" accept=".json" onchange="importConfigFile(event)" class="hidden" />
+          </label>
+        </div>
+      </div>
+    </section>
+
+    <!-- 現有項目清單管理 -->
+    <section class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
+      <h2 class="font-black text-sm text-slate-900">目前回報項目清單（可排序、編輯、刪除）</h2>
+      <div id="adminItemList" class="space-y-2"></div>
+    </section>
+
+    <!-- 雲端連線、業務專屬連結與後台密碼設定 -->
+    <section class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-4">
+      <h2 class="font-black text-sm text-slate-900">雲端同步與後台安全設定</h2>
+
+      <div class="space-y-1.5">
+        <label class="block text-xs font-bold text-slate-700">Google Apps Script Web App 網址（全公司共用）</label>
+        <div class="flex gap-2">
+          <input id="gasUrlInput" type="url" placeholder="https://script.google.com/macros/s/.../exec" class="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono" />
+          <button type="button" onclick="saveGasUrlAndSync()" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shrink-0">
+            儲存並同步
+          </button>
+        </div>
+        <p class="text-[11px] text-slate-500">
+          設定後，後台項目修改會寫入 <code class="bg-slate-100 px-1 rounded">Config</code> 分頁，業務開啟網頁即可自動拉取最新設定；也可將下方「業務專屬連結」傳給業務免設定直接連線。
+        </p>
+      </div>
+
+      <div class="space-y-1.5">
+        <label class="block text-xs font-bold text-slate-700">業務專屬連結（自動帶入雲端連線並同步後台設定）</label>
+        <div class="flex gap-2">
+          <input id="staffShareLinkInput" type="text" readonly class="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-mono text-slate-700" />
+          <button type="button" onclick="copyStaffShareLink()" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shrink-0">
+            複製業務專屬連結
+          </button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-100">
+        <input id="newAdminPwdInput" type="password" placeholder="新後台密碼（預設 8888）" class="rounded-xl border border-slate-300 px-3 py-2 text-xs" />
+        <input id="confirmAdminPwdInput" type="password" placeholder="再次確認新密碼" class="rounded-xl border border-slate-300 px-3 py-2 text-xs" />
+        <button type="button" onclick="changeAdminPassword()" class="py-2 px-3 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-black">
+          更新後台密碼
+        </button>
+      </div>
+
+      <!-- Google Apps Script 範本 -->
+      <div class="space-y-1.5 pt-2 border-t border-slate-100">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-bold text-slate-700">Google Apps Script 程式碼（支援設定同步 + 回報紀錄 + 照片存 Drive）</span>
+          <button type="button" onclick="copyGasTemplate()" class="text-xs font-bold text-indigo-600 hover:underline">
+            複製 GAS 程式碼
+          </button>
+        </div>
+        <textarea id="gasScriptBox" rows="8" readonly class="w-full rounded-xl bg-slate-900 text-emerald-300 text-[11px] font-mono p-3">const PHOTO_FOLDER_NAME = "夾娃娃機每日離店回報照片";
+
+function doPost(e) {
+  try {
+    const body = JSON.parse(e.postData.contents);
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+
+    if (body.action === "saveConfig") {
+      let cfgSheet = ss.getSheetByName("Config");
+      if (!cfgSheet) {
+        cfgSheet = ss.insertSheet("Config");
+        cfgSheet.appendRow(["更新時間", "設定JSON"]);
+      }
+      cfgSheet.getRange("A2").setValue(new Date());
+      cfgSheet.getRange("B2").setValue(JSON.stringify(body.config));
+      return ContentService.createTextOutput(JSON.stringify({ ok: true, action: "saveConfig" }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
+    const report = body.report || body;
+    let sheet = ss.getSheetByName("Reports");
+    if (!sheet) {
+      sheet = ss.insertSheet("Reports");
+      sheet.appendRow(["回報ID", "上傳時間", "補貨日期", "星期", "班別", "填報人員", "備註", "完整JSON"]);
+    }
+
+    const folders = DriveApp.getFoldersByName(PHOTO_FOLDER_NAME);
+    const folder = folders.hasNext() ? folders.next() : DriveApp.createFolder(PHOTO_FOLDER_NAME);
+
+    if (Array.isArray(report.items)) {
+      report.items.forEach((item, idx) => {
+        if (Array.isArray(item.photos)) {
+          item.photos = item.photos.map((dataUrl, pIdx) => {
+            if (typeof dataUrl === "string" && dataUrl.startsWith("data:image")) {
+              const parts = dataUrl.split(",");
+              const mime = parts[0].match(/:(.*?);/)[1];
+              const blob = Utilities.newBlob(Utilities.base64Decode(parts[1]), mime, `${report.reportId}_${idx + 1}_${pIdx + 1}.jpg`);
+              const file = folder.createFile(blob);
+              file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+              return `https://drive.google.com/uc?export=view&id=${file.getId()}`;
+            }
+            return dataUrl;
+          });
+        }
+      });
+    }
+
+    sheet.appendRow([
+      report.reportId,
+      new Date(),
+      report.date,
+      report.weekday,
+      report.shift,
+      report.reporter,
+      report.storeNote || "",
+      JSON.stringify(report)
+    ]);
+
+    return ContentService.createTextOutput(JSON.stringify({ ok: true, reportId: report.reportId }))
+      .setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    return ContentService.createTextOutput(JSON.stringify({ ok: false, error: err.toString() }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+}
+
+function doGet(e) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const action = (e.parameter && e.parameter.action) || "";
+
+  if (action === "getConfig") {
+    const cfgSheet = ss.getSheetByName("Config");
+    if (!cfgSheet) {
+      return ContentService.createTextOutput(JSON.stringify({ empty: true }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+    const raw = cfgSheet.getRange("B2").getValue();
+    return ContentService.createTextOutput(raw || JSON.stringify({ empty: true }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+
+  const reportId = (e.parameter && (e.parameter.reportId || e.parameter.id)) || "";
+  if (reportId) {
+    const sheet = ss.getSheetByName("Reports");
+    if (sheet) {
+      const rows = sheet.getDataRange().getValues();
+      for (let i = rows.length - 1; i >= 1; i--) {
+        if (String(rows[i][0]) === String(reportId)) {
+          return ContentService.createTextOutput(String(rows[i][7]))
+            .setMimeType(ContentService.MimeType.JSON);
+        }
+      }
+    }
+  }
+
+  return ContentService.createTextOutput(JSON.stringify({ notFound: true }))
+    .setMimeType(ContentService.MimeType.JSON);
+}</textarea>
+      </div>
+    </section>
+
+    <!-- 近期回報紀錄列表 -->
+    <section class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-2.5">
+      <h2 class="font-black text-sm text-slate-900">本機／雲端回報紀錄</h2>
+      <div id="adminHistoryList" class="space-y-2"></div>
+    </section>
+  </main>
+
+  <!-- ==================== 密碼驗證彈窗 ==================== -->
+  <div id="passwordModal" class="hidden fixed inset-0 bg-slate-900/70 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-xl space-y-4">
+      <div>
+        <h3 class="font-black text-base text-slate-900">輸入公司後台密碼</h3>
+        <p class="text-xs text-slate-500 mt-0.5">預設密碼為 <span class="font-bold text-slate-700">8888</span></p>
+      </div>
+      <form onsubmit="verifyAdminPassword(event)" class="space-y-3">
+        <input id="adminPasswordInput" type="password" inputmode="numeric" placeholder="請輸入密碼" class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-center text-base font-bold tracking-widest focus:outline-none focus:border-indigo-600" />
+        <p id="passwordErrorText" class="hidden text-xs font-bold text-rose-600 text-center">密碼錯誤，請再試一次。</p>
+        <div class="flex gap-2">
+          <button type="button" onclick="closePasswordModal()" class="flex-1 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold">
+            取消
+          </button>
+          <button type="submit" class="flex-1 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold">
+            進入後台
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== 回報明細檢視彈窗 ==================== -->
+  <div id="detailModal" class="hidden fixed inset-0 bg-slate-900/70 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-xl w-full max-h-[88vh] flex flex-col overflow-hidden shadow-xl">
+      <div class="bg-slate-900 text-white px-4 py-3 flex items-center justify-between">
+        <div>
+          <div id="detailModalSub" class="text-xs text-slate-300 font-mono"></div>
+          <h3 id="detailModalTitle" class="font-bold text-sm sm:text-base">回報明細</h3>
+        </div>
+        <button type="button" onclick="closeDetailModal()" class="text-xs bg-slate-700 hover:bg-slate-600 px-2.5 py-1 rounded-lg">
+          關閉
+        </button>
+      </div>
+      <div id="detailModalBody" class="p-4 overflow-y-auto space-y-2.5 text-sm bg-slate-50 flex-1"></div>
+    </div>
+  </div>
+
+  <!-- 提示訊息條 -->
+  <div id="toastBanner" class="hidden fixed top-16 left-1/2 -translate-x-1/2 bg-slate-900 text-white text-xs font-bold px-4 py-2 rounded-full shadow-lg z-50"></div>
+
+  <script>
+    const STORAGE_CONFIG_KEY = 'store_departure_config_v1';
+    const STORAGE_DRAFT_KEY = 'store_departure_draft_v1';
+    const STORAGE_RECORDS_KEY = 'store_departure_records_v1';
+    const WEEKDAY_NAMES = ['週日', '週一', '週二', '週三', '週四', '週五', '週六'];
+
+    const PHOTO_RULE_LABELS = {
+      required: '須上傳照片(選執行必填)',
+      optional: '選填照片(有拍可傳)',
+      none: '不須上傳照片',
+      cycle_required: '在遇到週期提醒時必須上傳照片'
+    };
+
+    function createDefaultItems() {
+      return [
+        {
+          id: 'item-1',
+          title: '對幣量',
+          desc: '照片上傳，確認幣量與兌幣機狀況',
+          owner: '',
+          options: ['已完成', '今日無', '待處理'],
+          photoRule: 'required',
+          cycleDays: []
+        },
+        {
+          id: 'item-2',
+          title: '抄表',
+          desc: '成本／品項／換貨日期是否更新後上傳',
+          owner: '琦',
+          options: ['已完成', '今日無', '待處理'],
+          photoRule: 'required',
+          cycleDays: []
+        },
+        {
+          id: 'item-3',
+          title: '補貨檯面照片',
+          desc: '拍照建相簿發大群上傳',
+          owner: '琦',
+          options: ['已完成', '今日無', '待處理'],
+          photoRule: 'required',
+          cycleDays: []
+        },
+        {
+          id: 'item-4',
+          title: '客服',
+          desc: '客服處理，無法處理群組詢問交接',
+          owner: '琦',
+          options: ['已完成', '今日無', '待處理'],
+          photoRule: 'optional',
+          cycleDays: []
+        },
+        {
+          id: 'item-5',
+          title: '進貨',
+          desc: '建立記事本，收據／成本／品項／日期是否更新',
+          owner: '琦',
+          options: ['已完成', '今日無', '待處理'],
+          photoRule: 'optional',
+          cycleDays: []
+        },
+        {
+          id: 'item-6',
+          title: '缺貨',
+          desc: '每週三、日機台缺貨照片（建立相簿）',
+          owner: '',
+          options: ['已完成', '今日無', '待處理'],
+          photoRule: 'cycle_required',
+          cycleDays: [3, 0]
+        },
+        {
+          id: 'item-7',
+          title: '環境',
+          desc: '每天店內環境維護',
+          owner: '琦',
+          options: ['已完成', '今日無', '待處理'],
+          photoRule: 'optional',
+          cycleDays: []
+        },
+        {
+          id: 'item-8',
+          title: '清潔',
+          desc: '每週三機台清潔 + 每週日爪套清潔',
+          owner: '琦',
+          options: ['已完成', '今日無', '待處理'],
+          photoRule: 'cycle_required',
+          cycleDays: [3, 0]
+        },
+        {
+          id: 'item-9',
+          title: '盤點',
+          desc: '每週三／日小盤（營運機台商品）',
+          owner: '',
+          options: ['已完成', '今日無', '待處理'],
+          photoRule: 'cycle_required',
+          cycleDays: [3, 0]
+        },
+        {
+          id: 'item-10',
+          title: '故障',
+          desc: '機台故障（可修自行修，不行的上傳影片標記 all）',
+          owner: '',
+          options: ['已完成', '今日無', '待處理'],
+          photoRule: 'optional',
+          cycleDays: []
+        },
+        {
+          id: 'item-11',
+          title: '過期品回報',
+          desc: '過期品回報（包含壞品）',
+          owner: '',
+          options: ['已完成', '今日無', '待處理'],
+          photoRule: 'optional',
+          cycleDays: []
+        }
+      ];
+    }
+
+    let config = {
+      items: createDefaultItems(),
+      gasUrl: DEFAULT_GAS_URL || '',
+      adminPassword: '8888'
+    };
+
+    let draft = {
+      date: '',
+      shift: '早班',
+      reporter: '琦',
+      storeNote: '',
+      answers: {} // { [itemId]: { status: string, note: string, photos: string[] } }
+    };
+
+    let records = [];
+    let isAdminUnlocked = false;
+    let lastCreatedReportId = null;
+
+    // ==================== 初始化 ====================
+    document.addEventListener('DOMContentLoaded', async () => {
+      loadLocalState();
+      ensureTodayDate();
+
+      const params = new URLSearchParams(window.location.search);
+      const gasFromQuery = params.get('gas');
+      if (gasFromQuery && gasFromQuery.trim().startsWith('http')) {
+        config.gasUrl = gasFromQuery.trim();
+        persistConfig(false);
+      } else if (!config.gasUrl && DEFAULT_GAS_URL && DEFAULT_GAS_URL.trim().startsWith('http')) {
+        config.gasUrl = DEFAULT_GAS_URL.trim();
+        persistConfig(false);
+      }
+
+      if (sessionStorage.getItem('store_admin_auth') === '1') {
+        isAdminUnlocked = true;
+        updateAdminNavLabel();
+      }
+
+      syncInputsFromState();
+      updateSyncStatusUI();
+      updateStaffShareLink();
+      renderReportForm();
+      renderAdminList();
+      renderHistoryList();
+
+      if (config.gasUrl) {
+        await syncConfigFromCloud(false);
+      }
+
+      const reportIdParam = params.get('reportId');
+      if (reportIdParam) {
+        openReportDetailModal(reportIdParam);
+      }
+    });
+
+    function loadLocalState() {
+      try {
+        const rawCfg = localStorage.getItem(STORAGE_CONFIG_KEY);
+        if (rawCfg) {
+          const parsed = JSON.parse(rawCfg);
+          if (Array.isArray(parsed.items) && parsed.items.length > 0) {
+            config.items = parsed.items.map(it => ({
+              id: it.id || ('item-' + Math.random().toString(36).slice(2, 8)),
+              title: it.title || '未命名項目',
+              desc: it.desc || '',
+              owner: it.owner || '',
+              options: Array.isArray(it.options) && it.options.length > 0 ? it.options : ['已完成', '今日無', '待處理'],
+              photoRule: PHOTO_RULE_LABELS[it.photoRule] ? it.photoRule : 'optional',
+              cycleDays: Array.isArray(it.cycleDays) ? it.cycleDays.map(Number) : []
+            }));
+          }
+          if (typeof parsed.gasUrl === 'string' && parsed.gasUrl.trim()) {
+            config.gasUrl = parsed.gasUrl.trim();
+          }
+          if (typeof parsed.adminPassword === 'string' && parsed.adminPassword.trim()) {
+            config.adminPassword = parsed.adminPassword.trim();
+          }
+        }
+      } catch (e) {
+        console.error('載入設定失敗', e);
+      }
+
+      try {
+        const rawDraft = localStorage.getItem(STORAGE_DRAFT_KEY);
+        if (rawDraft) {
+          const parsedDraft = JSON.parse(rawDraft);
+          draft = {
+            date: parsedDraft.date || '',
+            shift: parsedDraft.shift || '早班',
+            reporter: typeof parsedDraft.reporter === 'string' ? parsedDraft.reporter : '琦',
+            storeNote: parsedDraft.storeNote || '',
+            answers: parsedDraft.answers && typeof parsedDraft.answers === 'object' ? parsedDraft.answers : {}
+          };
+        }
+      } catch (e) {
+        console.error('載入草稿失敗', e);
+      }
+
+      try {
+        const rawRec = localStorage.getItem(STORAGE_RECORDS_KEY);
+        if (rawRec) {
+          const parsedRec = JSON.parse(rawRec);
+          if (Array.isArray(parsedRec)) records = parsedRec;
+        }
+      } catch (e) {
+        console.error('載入紀錄失敗', e);
+      }
+    }
+
+    function ensureTodayDate() {
+      if (!draft.date) {
+        const now = new Date();
+        const y = now.getFullYear();
+        const m = String(now.getMonth() + 1).padStart(2, '0');
+        const d = String(now.getDate()).padStart(2, '0');
+        draft.date = `${y}-${m}-${d}`;
+      }
+    }
+
+    function syncInputsFromState() {
+      document.getElementById('reportDate').value = draft.date;
+      document.getElementById('reportShift').value = draft.shift;
+      document.getElementById('reporterInput').value = draft.reporter;
+      document.getElementById('storeNoteInput').value = draft.storeNote;
+      document.getElementById('gasUrlInput').value = config.gasUrl || '';
+    }
+
+    async function persistConfig(pushCloud = true) {
+      localStorage.setItem(STORAGE_CONFIG_KEY, JSON.stringify(config));
+      updateSyncStatusUI();
+      updateStaffShareLink();
+
+      if (pushCloud && config.gasUrl) {
+        try {
+          await fetch(config.gasUrl, {
+            method: 'POST',
+            mode: 'no-cors',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({
+              action: 'saveConfig',
+              config: {
+                items: config.items,
+                adminPassword: config.adminPassword
+              }
+            })
+          });
+        } catch (err) {
+          console.error('同步設定至雲端失敗', err);
+        }
+      }
+    }
+
+    async function syncConfigFromCloud(showMsg = false) {
+      if (!config.gasUrl) return;
+      try {
+        const sep = config.gasUrl.includes('?') ? '&' : '?';
+        const res = await fetch(`${config.gasUrl}${sep}action=getConfig&t=${Date.now()}`);
+        const data = await res.json();
+        if (data && Array.isArray(data.items) && data.items.length > 0) {
+          config.items = data.items;
+          if (data.adminPassword) config.adminPassword = String(data.adminPassword);
+          localStorage.setItem(STORAGE_CONFIG_KEY, JSON.stringify(config));
+          renderReportForm();
+          renderAdminList();
+          if (showMsg) showToast('已同步後台最新設定');
+        } else if (showMsg) {
+          showToast('雲端尚無自訂設定，使用目前設定');
+        }
+      } catch (err) {
+        console.error('讀取雲端設定失敗', err);
+        if (showMsg) showToast('雲端同步失敗，請檢查網址或權限');
+      }
+    }
+
+    function persistDraft() {
+      try {
+        localStorage.setItem(STORAGE_DRAFT_KEY, JSON.stringify(draft));
+      } catch (e) {
+        const liteDraft = { ...draft, answers: {} };
+        Object.keys(draft.answers).forEach(k => {
+          liteDraft.answers[k] = {
+            status: draft.answers[k].status,
+            note: draft.answers[k].note,
+            photos: []
+          };
+        });
+        localStorage.setItem(STORAGE_DRAFT_KEY, JSON.stringify(liteDraft));
+      }
+    }
+
+    function persistRecords() {
+      try {
+        localStorage.setItem(STORAGE_RECORDS_KEY, JSON.stringify(records));
+      } catch (e) {
+        records = records.slice(0, 10);
+        localStorage.setItem(STORAGE_RECORDS_KEY, JSON.stringify(records));
+      }
+    }
+
+    function updateSyncStatusUI() {
+      const bar = document.getElementById('syncStatusBar');
+      const syncBtn = document.getElementById('manualSyncBtn');
+      const hint = document.getElementById('adminSyncHint');
+      if (config.gasUrl) {
+        bar.textContent = '已連線雲端（自動同步後台設定與上傳資料）';
+        syncBtn.classList.remove('hidden');
+        hint.textContent = '已綁定雲端網址：修改項目後會自動同步給所有業務';
+      } else {
+        bar.textContent = '本機模式（可於公司後台綁定雲端自動同步）';
+        syncBtn.classList.add('hidden');
+        hint.textContent = '設定修改後自動儲存，綁定雲端網址後可同步給所有業務';
+      }
+    }
+
+    function updateStaffShareLink() {
+      const base = window.location.origin + window.location.pathname;
+      const input = document.getElementById('staffShareLinkInput');
+      if (!input) return;
+      if (config.gasUrl) {
+        input.value = `${base}?gas=${encodeURIComponent(config.gasUrl)}`;
+      } else {
+        input.value = `${base}（請先於上方輸入並儲存 Google Apps Script 網址）`;
+      }
+    }
+
+    // ==================== 日期與週期判斷 ====================
+    function getDateInfo(dateStr) {
+      const parts = (dateStr || '').split('-').map(Number);
+      const dt = parts.length === 3 ? new Date(parts[0], parts[1] - 1, parts[2]) : new Date();
+      const dayIndex = dt.getDay(); // 0=週日, 1=週一 ... 6=週六
+      return {
+        dayIndex,
+        weekdayName: WEEKDAY_NAMES[dayIndex],
+        shortDate: `${dt.getMonth() + 1}/${dt.getDate()}`
+      };
+    }
+
+    function isCycleMatched(item, dayIndex) {
+      if (!Array.isArray(item.cycleDays) || item.cycleDays.length === 0) {
+        return false; // 未設定特定星期，屬於每日例行
+      }
+      return item.cycleDays.includes(dayIndex);
+    }
+
+    // 業務端只顯示「未設定特定週期（每日）」或「包含選定日期星期」的項目
+    function getVisibleItemsForDate(dayIndex) {
+      return config.items.filter(item => {
+        if (!Array.isArray(item.cycleDays) || item.cycleDays.length === 0) {
+          return true;
+        }
+        return item.cycleDays.includes(dayIndex);
+      });
+    }
+
+    function isNoActionOption(statusText) {
+      if (!statusText) return false;
+      return statusText.includes('今日無') || statusText.includes('無需') || statusText.includes('略過');
+    }
+
+    function isPhotoRequiredNow(item, ans, dayIndex) {
+      if (item.photoRule === 'none') return false;
+      const status = ans && ans.status ? ans.status : '';
+      if (isNoActionOption(status)) return false;
+      if (status.includes('待處理') || status.includes('異常')) return true;
+      if (item.photoRule === 'required') return true;
+      if (item.photoRule === 'cycle_required' && isCycleMatched(item, dayIndex)) return true;
+      return false;
+    }
+
+    // ==================== 業務端渲染與互動 ====================
+    function onDateOrMetaChange() {
+      draft.date = document.getElementById('reportDate').value;
+      draft.shift = document.getElementById('reportShift').value;
+      draft.reporter = document.getElementById('reporterInput').value.trim();
+      draft.storeNote = document.getElementById('storeNoteInput').value;
+      persistDraft();
+      renderReportForm();
+    }
+
+    function renderReportForm() {
+      ensureTodayDate();
+      const info = getDateInfo(draft.date);
+      const visibleItems = getVisibleItemsForDate(info.dayIndex);
+      const cycleTodayItems = visibleItems.filter(it => Array.isArray(it.cycleDays) && it.cycleDays.length > 0);
+
+      const banner = document.getElementById('cycleBanner');
+      const titleEl = document.getElementById('cycleBannerTitle');
+      const descEl = document.getElementById('cycleBannerDesc');
+
+      if (cycleTodayItems.length > 0) {
+        banner.className = 'bg-amber-50 border-2 border-amber-400 rounded-2xl p-3.5 shadow-sm';
+        titleEl.textContent = `📌 補貨日期：${info.shortDate} ${info.weekdayName}（${draft.shift}）— 今日含週期提醒項目`;
+        descEl.textContent = `今日週期項目：${cycleTodayItems.map(i => i.title).join('、')}（非今日週期之項目已自動隱藏，不需填寫）`;
+      } else {
+        banner.className = 'bg-white border border-slate-200 rounded-2xl p-3.5 shadow-sm';
+        titleEl.textContent = `📅 補貨日期：${info.shortDate} ${info.weekdayName}（${draft.shift}）`;
+        descEl.textContent = `共顯示 ${visibleItems.length} 項離店前確認項目（非今日週期項目已自動隱藏）。`;
+      }
+
+      const container = document.getElementById('checklistCards');
+      container.innerHTML = '';
+
+      visibleItems.forEach((item, idx) => {
+        if (!draft.answers[item.id]) {
+          draft.answers[item.id] = { status: '', note: '', photos: [] };
+        }
+        const ans = draft.answers[item.id];
+        const photoReq = isPhotoRequiredNow(item, ans, info.dayIndex);
+        const showPhotoBox = item.photoRule !== 'none' && !isNoActionOption(ans.status);
+        const cycleHit = isCycleMatched(item, info.dayIndex);
+
+        const isStatusOk = Boolean(ans.status);
+        const isPhotoOk = !photoReq || (Array.isArray(ans.photos) && ans.photos.length > 0);
+        const isItemComplete = isStatusOk && isPhotoOk;
+
+        const card = document.createElement('div');
+        card.id = `card-${item.id}`;
+        card.className = `bg-white rounded-2xl p-4 shadow-sm border-2 space-y-3 ${
+          isItemComplete ? 'border-emerald-300' : 'border-slate-200'
+        }`;
+
+        const optionButtonsHtml = item.options.map(opt => {
+          const active = ans.status === opt;
+          let cls = 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100';
+          if (active) {
+            if (opt.includes('待處理') || opt.includes('異常')) {
+              cls = 'bg-rose-600 text-white border-rose-600';
+            } else if (isNoActionOption(opt)) {
+              cls = 'bg-slate-600 text-white border-slate-600';
+            } else {
+              cls = 'bg-emerald-600 text-white border-emerald-600';
+            }
+          }
+          return `<button type="button" onclick="selectItemStatus('${item.id}', '${escapeAttr(opt)}')" class="px-3 py-2 rounded-xl border text-xs font-bold ${cls}">${escapeHtml(opt)}</button>`;
+        }).join('');
+
+        let photoHtml = '';
+        if (showPhotoBox) {
+          const thumbs = (ans.photos || []).map((src, pIdx) => `
+            <div class="relative w-16 h-16 rounded-lg overflow-hidden border border-slate-300 shrink-0">
+              <img src="${src}" alt="照片" class="w-full h-full object-cover" />
+              <button type="button" onclick="removeItemPhoto('${item.id}', ${pIdx})" class="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-rose-600 text-white text-[10px] leading-none flex items-center justify-center">×</button>
+            </div>
+          `).join('');
+
+          const reqBadge = photoReq
+            ? '<span class="text-[11px] font-bold text-rose-600">（必填）</span>'
+            : '<span class="text-[11px] text-slate-400">（選填）</span>';
+
+          photoHtml = `
+            <div class="bg-slate-50 border ${photoReq && (!ans.photos || ans.photos.length === 0) ? 'border-rose-300' : 'border-slate-200'} rounded-xl p-2.5 space-y-2">
+              <div class="flex items-center justify-between text-xs font-bold text-slate-700">
+                <span>現場照片 ${reqBadge}</span>
+                <span class="text-[11px] text-slate-500">已附 ${(ans.photos || []).length} 張</span>
+              </div>
+              <div class="flex items-center gap-2 overflow-x-auto">
+                <label class="w-16 h-16 rounded-lg border-2 border-dashed border-slate-300 bg-white hover:bg-slate-50 flex flex-col items-center justify-center text-[11px] font-bold text-slate-600 cursor-pointer shrink-0">
+                  <span>+ 拍照/選圖</span>
+                  <input type="file" accept="image/*" multiple capture="environment" onchange="onItemPhotoChange(event, '${item.id}')" class="hidden" />
+                </label>
+                ${thumbs}
+              </div>
+            </div>
+          `;
+        }
+
+        const ownerTag = item.owner ? `<span class="text-xs font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded">負責：${escapeHtml(item.owner)}</span>` : '';
+        const cycleTag = cycleHit ? `<span class="text-xs font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded">${info.weekdayName}週期</span>` : '';
+        const statusMark = isItemComplete ? '<span class="text-xs font-bold text-emerald-700">✓ 已完成</span>' : '<span class="text-xs font-bold text-slate-400">未完成</span>';
+
+        card.innerHTML = `
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <div class="flex items-center flex-wrap gap-1.5">
+                <span class="font-black text-sm text-slate-900">${idx + 1}. ${escapeHtml(item.title)}</span>
+                ${ownerTag}
+                ${cycleTag}
+              </div>
+              ${item.desc ? `<p class="text-xs text-slate-500 mt-0.5">${escapeHtml(item.desc)}</p>` : ''}
+            </div>
+            ${statusMark}
+          </div>
+          <div class="flex flex-wrap gap-2">${optionButtonsHtml}</div>
+          ${photoHtml}
+          <input type="text" value="${escapeAttr(ans.note || '')}" oninput="updateItemAnswerNote('${item.id}', this.value)" placeholder="備註或異常說明（選填）" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs focus:bg-white focus:outline-none focus:border-indigo-500" />
+        `;
+
+        container.appendChild(card);
+      });
+
+      updateProgressCounter(visibleItems, info.dayIndex);
+    }
+
+    function updateProgressCounter(visibleItems, dayIndex) {
+      let done = 0;
+      visibleItems.forEach(item => {
+        const ans = draft.answers[item.id] || { status: '', photos: [] };
+        const photoReq = isPhotoRequiredNow(item, ans, dayIndex);
+        const photoOk = !photoReq || (Array.isArray(ans.photos) && ans.photos.length > 0);
+        if (ans.status && photoOk) done++;
+      });
+      document.getElementById('cycleProgressBadge').textContent = `${done} / ${visibleItems.length} 完成`;
+    }
+
+    function selectItemStatus(itemId, statusValue) {
+      if (!draft.answers[itemId]) draft.answers[itemId] = { status: '', note: '', photos: [] };
+      draft.answers[itemId].status = statusValue;
+      persistDraft();
+      renderReportForm();
+    }
+
+    function updateItemAnswerNote(itemId, text) {
+      if (!draft.answers[itemId]) draft.answers[itemId] = { status: '', note: '', photos: [] };
+      draft.answers[itemId].note = text;
+      persistDraft();
+    }
+
+    function onItemPhotoChange(event, itemId) {
+      const files = Array.from(event.target.files || []);
+      if (!files.length) return;
+      if (!draft.answers[itemId]) draft.answers[itemId] = { status: '', note: '', photos: [] };
+
+      let doneCount = 0;
+      files.forEach(file => {
+        const reader = new FileReader();
+        reader.onload = e => {
+          const img = new Image();
+          img.onload = () => {
+            const canvas = document.createElement('canvas');
+            const maxSize = 900;
+            let w = img.width;
+            let h = img.height;
+            if (w > h && w > maxSize) {
+              h = Math.round((h * maxSize) / w);
+              w = maxSize;
+            } else if (h > maxSize) {
+              w = Math.round((w * maxSize) / h);
+              h = maxSize;
+            }
+            canvas.width = w;
+            canvas.height = h;
+            canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+            draft.answers[itemId].photos.push(canvas.toDataURL('image/jpeg', 0.72));
+            doneCount++;
+            if (doneCount === files.length) {
+              persistDraft();
+              renderReportForm();
+              showToast(`已附加 ${files.length} 張照片`);
+            }
+          };
+          img.src = e.target.result;
+        };
+        reader.readAsDataURL(file);
+      });
+      event.target.value = '';
+    }
+
+    function removeItemPhoto(itemId, index) {
+      if (draft.answers[itemId] && Array.isArray(draft.answers[itemId].photos)) {
+        draft.answers[itemId].photos.splice(index, 1);
+        persistDraft();
+        renderReportForm();
+      }
+    }
+
+    function resetReportForm() {
+      draft.answers = {};
+      draft.storeNote = '';
+      lastCreatedReportId = null;
+      document.getElementById('storeNoteInput').value = '';
+      document.getElementById('resultBox').classList.add('hidden');
+      document.getElementById('bottomCopyBtn').classList.add('hidden');
+      persistDraft();
+      renderReportForm();
+      showToast('已清空回報內容');
+    }
+
+    // ==================== 嚴格防呆檢查與雲端上傳 ====================
+    async function submitReportToCloud() {
+      ensureTodayDate();
+      draft.date = document.getElementById('reportDate').value;
+      draft.shift = document.getElementById('reportShift').value;
+      draft.reporter = document.getElementById('reporterInput').value.trim();
+      draft.storeNote = document.getElementById('storeNoteInput').value.trim();
+
+      if (!draft.reporter) {
+        showToast('請先填寫「填報人員」');
+        document.getElementById('reporterInput').focus();
+        return;
+      }
+
+      const info = getDateInfo(draft.date);
+      const visibleItems = getVisibleItemsForDate(info.dayIndex);
+
+      for (let i = 0; i < visibleItems.length; i++) {
+        const item = visibleItems[i];
+        const ans = draft.answers[item.id] || { status: '', note: '', photos: [] };
+        const photoReq = isPhotoRequiredNow(item, ans, info.dayIndex);
+        const hasPhotos = Array.isArray(ans.photos) && ans.photos.length > 0;
+
+        if (!ans.status) {
+          showToast(`第 ${i + 1} 項「${item.title}」尚未選擇狀態`);
+          scrollToCard(item.id);
+          return;
+        }
+        if (photoReq && !hasPhotos) {
+          showToast(`第 ${i + 1} 項「${item.title}」必須上傳照片`);
+          scrollToCard(item.id);
+          return;
+        }
+      }
+
+      const btn = document.getElementById('uploadCloudBtn');
+      const oldLabel = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = '上傳雲端中...';
+
+      const now = new Date();
+      const reportId = `${draft.date.replace(/-/g, '')}-${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`;
+
+      const structuredItems = visibleItems.map((item, idx) => {
+        const ans = draft.answers[item.id] || { status: '', note: '', photos: [] };
+        return {
+          index: idx + 1,
+          id: item.id,
+          title: item.title,
+          owner: item.owner || '',
+          status: ans.status,
+          note: ans.note || '',
+          photos: ans.photos || []
+        };
+      });
+
+      const baseUrl = window.location.origin + window.location.pathname;
+      const gasSuffix = config.gasUrl ? `&gas=${encodeURIComponent(config.gasUrl)}` : '';
+      const reportUrl = `${baseUrl}?reportId=${encodeURIComponent(reportId)}${gasSuffix}`;
+
+      const lineText = buildLineReportText(info, draft.shift, draft.reporter, draft.storeNote, structuredItems, reportUrl);
+
+      const recordObj = {
+        reportId,
+        createdAt: now.toLocaleString('zh-TW'),
+        date: draft.date,
+        shortDate: info.shortDate,
+        weekday: info.weekdayName,
+        shift: draft.shift,
+        reporter: draft.reporter,
+        storeNote: draft.storeNote,
+        items: structuredItems,
+        reportUrl,
+        lineText
+      };
+
+      if (config.gasUrl) {
+        try {
+          await fetch(config.gasUrl, {
+            method: 'POST',
+            mode: 'no-cors',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({
+              action: 'submitReport',
+              report: recordObj
+            })
+          });
+        } catch (err) {
+          console.error('上傳 GAS 失敗', err);
+        }
+      }
+
+      records.unshift(recordObj);
+      persistRecords();
+      renderHistoryList();
+
+      lastCreatedReportId = reportId;
+      document.getElementById('generatedReportLink').href = reportUrl;
+      document.getElementById('generatedReportLink').textContent = reportUrl;
+      document.getElementById('lineOutputTextarea').value = lineText;
+      document.getElementById('resultBox').classList.remove('hidden');
+      document.getElementById('bottomCopyBtn').classList.remove('hidden');
+
+      btn.disabled = false;
+      btn.textContent = oldLabel;
+
+      document.getElementById('resultBox').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      showToast('已完成並產生回報連結');
+    }
+
+    function scrollToCard(itemId) {
+      const el = document.getElementById(`card-${itemId}`);
+      if (!el) return;
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el.classList.remove('pulse-warn');
+      void el.offsetWidth;
+      el.classList.add('pulse-warn');
+    }
+
+    function buildLineReportText(info, shift, reporter, storeNote, items, reportUrl) {
+      const lines = [
+        `補貨日期：${info.shortDate} ${info.weekdayName} ${shift}`,
+        `填報人員：${reporter}`
+      ];
+      if (storeNote) lines.push(`備註：${storeNote}`);
+      lines.push('--------------------');
+
+      items.forEach(it => {
+        const extras = [];
+        if (it.owner && !isNoActionOption(it.status)) extras.push(it.owner);
+        if (it.photos && it.photos.length > 0) extras.push(`照${it.photos.length}張`);
+        if (it.note) extras.push(it.note);
+        const suffix = extras.length ? `（${extras.join('／')}）` : '';
+        lines.push(`${it.index}. ${it.title}：${it.status}${suffix}`);
+      });
+
+      lines.push('--------------------');
+      lines.push(`此次回報連結：${reportUrl}`);
+      return lines.join('\n');
+    }
+
+    function copyLineOutput(openLineApp) {
+      const text = document.getElementById('lineOutputTextarea').value;
+      if (!text) return;
+      copyTextSafe(text);
+      if (openLineApp) {
+        showToast('已複製 LINE 回報格式，正在開啟 LINE...');
+        setTimeout(() => {
+          window.open(`https://line.me/R/msg/text/?${encodeURIComponent(text)}`, '_blank');
+        }, 300);
+      } else {
+        showToast('已複製 LINE 回報格式');
+      }
+    }
+
+    // ==================== 後台密碼與視圖切換 ====================
+    function requestAdminView() {
+      if (isAdminUnlocked) {
+        showView('admin');
+        return;
+      }
+      document.getElementById('adminPasswordInput').value = '';
+      document.getElementById('passwordErrorText').classList.add('hidden');
+      document.getElementById('passwordModal').classList.remove('hidden');
+      setTimeout(() => document.getElementById('adminPasswordInput').focus(), 80);
+    }
+
+    function closePasswordModal() {
+      document.getElementById('passwordModal').classList.add('hidden');
+    }
+
+    function verifyAdminPassword(e) {
+      e.preventDefault();
+      const inputVal = document.getElementById('adminPasswordInput').value.trim();
+      if (inputVal === config.adminPassword) {
+        isAdminUnlocked = true;
+        sessionStorage.setItem('store_admin_auth', '1');
+        updateAdminNavLabel();
+        closePasswordModal();
+        showView('admin');
+        showToast('已進入公司後台');
+      } else {
+        document.getElementById('passwordErrorText').classList.remove('hidden');
+      }
+    }
+
+    function lockAdminView() {
+      isAdminUnlocked = false;
+      sessionStorage.removeItem('store_admin_auth');
+      updateAdminNavLabel();
+      showView('report');
+      showToast('已登出並鎖定公司後台');
+    }
+
+    function updateAdminNavLabel() {
+      const btn = document.getElementById('tabAdminBtn');
+      btn.textContent = isAdminUnlocked ? '🔓 公司後台' : '🔒 公司後台';
+    }
+
+    function showView(viewName) {
+      const isAdmin = viewName === 'admin';
+      if (isAdmin && !isAdminUnlocked) {
+        requestAdminView();
+        return;
+      }
+      document.getElementById('reportView').classList.toggle('hidden', isAdmin);
+      document.getElementById('bottomActionBar').classList.toggle('hidden', isAdmin);
+      document.getElementById('adminView').classList.toggle('hidden', !isAdmin);
+
+      const reportBtn = document.getElementById('tabReportBtn');
+      const adminBtn = document.getElementById('tabAdminBtn');
+      if (!isAdmin) {
+        reportBtn.className = 'px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold bg-amber-400 text-slate-950';
+        adminBtn.className = 'px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold bg-slate-700 text-white hover:bg-slate-600';
+        renderReportForm();
+      } else {
+        adminBtn.className = 'px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold bg-amber-400 text-slate-950';
+        reportBtn.className = 'px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold bg-slate-700 text-white hover:bg-slate-600';
+        renderAdminList();
+        renderHistoryList();
+      }
+    }
+
+    // ==================== 後台項目管理 ====================
+    function setCycleCheckboxes(days) {
+      const set = new Set((days || []).map(Number));
+      document.querySelectorAll('.cycle-day-checkbox').forEach(cb => {
+        cb.checked = set.has(Number(cb.value));
+      });
+    }
+
+    function getCheckedCycleDays() {
+      const result = [];
+      document.querySelectorAll('.cycle-day-checkbox:checked').forEach(cb => {
+        result.push(Number(cb.value));
+      });
+      return result;
+    }
+
+    function resetItemEditor() {
+      document.getElementById('editingItemId').value = '';
+      document.getElementById('itemFormHeading').textContent = '新增離店確認項目';
+      document.getElementById('cancelEditBtn').classList.add('hidden');
+      document.getElementById('itemTitleInput').value = '';
+      document.getElementById('itemOwnerInput').value = '';
+      document.getElementById('itemDescInput').value = '';
+      document.getElementById('itemOptionsInput').value = '已完成, 今日無, 待處理';
+      document.getElementById('itemPhotoRuleSelect').value = 'required';
+      setCycleCheckboxes([]);
+    }
+
+    function editAdminItem(itemId) {
+      const target = config.items.find(it => it.id === itemId);
+      if (!target) return;
+      document.getElementById('editingItemId').value = target.id;
+      document.getElementById('itemFormHeading').textContent = '編輯離店確認項目';
+      document.getElementById('cancelEditBtn').classList.remove('hidden');
+      document.getElementById('itemTitleInput').value = target.title;
+      document.getElementById('itemOwnerInput').value = target.owner || '';
+      document.getElementById('itemDescInput').value = target.desc || '';
+      document.getElementById('itemOptionsInput').value = target.options.join(', ');
+      document.getElementById('itemPhotoRuleSelect').value = target.photoRule || 'optional';
+      setCycleCheckboxes(target.cycleDays || []);
+      document.getElementById('itemTitleInput').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+
+    function saveItemFromForm() {
+      const id = document.getElementById('editingItemId').value;
+      const title = document.getElementById('itemTitleInput').value.trim();
+      const owner = document.getElementById('itemOwnerInput').value.trim();
+      const desc = document.getElementById('itemDescInput').value.trim();
+      const rawOpts = document.getElementById('itemOptionsInput').value;
+      const photoRule = document.getElementById('itemPhotoRuleSelect').value;
+      const cycleDays = getCheckedCycleDays();
+
+      if (!title) {
+        showToast('請輸入項目「標題」');
+        return;
+      }
+
+      const options = rawOpts.split(/[,，]/).map(s => s.trim()).filter(Boolean);
+      if (options.length === 0) {
+        showToast('請至少設定一個選項');
+        return;
+      }
+
+      if (id) {
+        const idx = config.items.findIndex(it => it.id === id);
+        if (idx !== -1) {
+          config.items[idx] = { id, title, owner, desc, options, photoRule, cycleDays };
+        }
+        showToast('已更新項目');
+      } else {
+        config.items.push({
+          id: 'item-' + Date.now().toString(36),
+          title,
+          owner,
+          desc,
+          options,
+          photoRule,
+          cycleDays
+        });
+        showToast('已新增項目');
+      }
+
+      persistConfig(true);
+      renderAdminList();
+      resetItemEditor();
+    }
+
+    function moveAdminItem(index, delta) {
+      const next = index + delta;
+      if (next < 0 || next >= config.items.length) return;
+      const tmp = config.items[index];
+      config.items[index] = config.items[next];
+      config.items[next] = tmp;
+      persistConfig(true);
+      renderAdminList();
+    }
+
+    function deleteAdminItem(itemId) {
+      if (config.items.length <= 1) {
+        showToast('至少需保留一項確認項目');
+        return;
+      }
+      config.items = config.items.filter(it => it.id !== itemId);
+      persistConfig(true);
+      renderAdminList();
+      showToast('已刪除項目');
+    }
+
+    function restoreDefaultItems() {
+      config.items = createDefaultItems();
+      persistConfig(true);
+      renderAdminList();
+      resetItemEditor();
+      showToast('已恢復預設 11 項');
+    }
+
+    function formatCycleDaysText(cycleDays) {
+      if (!Array.isArray(cycleDays) || cycleDays.length === 0) {
+        return '每天皆需填報';
+      }
+      const order = [1, 2, 3, 4, 5, 6, 0];
+      const names = order.filter(d => cycleDays.includes(d)).map(d => WEEKDAY_NAMES[d]);
+      return `週期提醒：${names.join('、')}`;
+    }
+
+    function renderAdminList() {
+      const listEl = document.getElementById('adminItemList');
+      listEl.innerHTML = '';
+
+      config.items.forEach((item, idx) => {
+        const row = document.createElement('div');
+        row.className = 'border border-slate-200 rounded-xl p-3 bg-slate-50 flex items-start justify-between gap-2';
+        row.innerHTML = `
+          <div class="space-y-1">
+            <div class="flex items-center flex-wrap gap-1.5">
+              <span class="font-black text-xs text-slate-900">${idx + 1}. ${escapeHtml(item.title)}</span>
+              ${item.owner ? `<span class="text-[11px] font-bold bg-indigo-100 text-indigo-800 px-2 py-0.5 rounded">負責：${escapeHtml(item.owner)}</span>` : ''}
+              <span class="text-[11px] font-bold bg-amber-100 text-amber-900 px-2 py-0.5 rounded">${escapeHtml(formatCycleDaysText(item.cycleDays))}</span>
+              <span class="text-[11px] font-bold bg-emerald-100 text-emerald-900 px-2 py-0.5 rounded">${escapeHtml(PHOTO_RULE_LABELS[item.photoRule] || '')}</span>
+            </div>
+            ${item.desc ? `<p class="text-xs text-slate-500">${escapeHtml(item.desc)}</p>` : ''}
+            <p class="text-[11px] text-slate-600">選項：${escapeHtml(item.options.join(' / '))}</p>
+          </div>
+          <div class="flex items-center gap-1 shrink-0">
+            <button type="button" onclick="moveAdminItem(${idx}, -1)" ${idx === 0 ? 'disabled' : ''} class="px-2 py-1 rounded bg-white border border-slate-300 text-xs disabled:opacity-30">↑</button>
+            <button type="button" onclick="moveAdminItem(${idx}, 1)" ${idx === config.items.length - 1 ? 'disabled' : ''} class="px-2 py-1 rounded bg-white border border-slate-300 text-xs disabled:opacity-30">↓</button>
+            <button type="button" onclick="editAdminItem('${item.id}')" class="px-2.5 py-1 rounded bg-indigo-600 text-white text-xs font-bold">編輯</button>
+            <button type="button" onclick="deleteAdminItem('${item.id}')" class="px-2.5 py-1 rounded bg-rose-600 text-white text-xs font-bold">刪除</button>
+          </div>
+        `;
+        listEl.appendChild(row);
+      });
+    }
+
+    // ==================== 雲端設定、密碼、匯出匯入 ====================
+    async function saveGasUrlAndSync() {
+      config.gasUrl = document.getElementById('gasUrlInput').value.trim();
+      await persistConfig(true);
+      updateStaffShareLink();
+      showToast('已儲存雲端網址並同步設定');
+    }
+
+    function copyStaffShareLink() {
+      const val = document.getElementById('staffShareLinkInput').value;
+      if (!config.gasUrl) {
+        showToast('請先儲存 Google Apps Script 網址');
+        return;
+      }
+      copyTextSafe(val);
+      showToast('已複製業務專屬連結');
+    }
+
+    function changeAdminPassword() {
+      const p1 = document.getElementById('newAdminPwdInput').value.trim();
+      const p2 = document.getElementById('confirmAdminPwdInput').value.trim();
+      if (!p1) {
+        showToast('請輸入新密碼');
+        return;
+      }
+      if (p1 !== p2) {
+        showToast('兩次輸入的密碼不一致');
+        return;
+      }
+      config.adminPassword = p1;
+      persistConfig(true);
+      document.getElementById('newAdminPwdInput').value = '';
+      document.getElementById('confirmAdminPwdInput').value = '';
+      showToast('後台密碼已更新');
+    }
+
+    function copyGasTemplate() {
+      const code = document.getElementById('gasScriptBox').value;
+      copyTextSafe(code);
+      showToast('已複製 Google Apps Script 程式碼');
+    }
+
+    function exportConfigFile() {
+      const blob = new Blob([JSON.stringify({ items: config.items, adminPassword: config.adminPassword }, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = '離店回報設定.json';
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('已匯出設定檔');
+    }
+
+    function importConfigFile(event) {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = e => {
+        try {
+          const parsed = JSON.parse(e.target.result);
+          if (Array.isArray(parsed.items) && parsed.items.length > 0) {
+            config.items = parsed.items;
+            if (parsed.adminPassword) config.adminPassword = String(parsed.adminPassword);
+            persistConfig(true);
+            renderAdminList();
+            showToast('已匯入設定檔');
+          } else {
+            showToast('設定檔格式不正確');
+          }
+        } catch (err) {
+          showToast('無法讀取 JSON 檔案');
+        }
+      };
+      reader.readAsText(file);
+      event.target.value = '';
+    }
+
+    // ==================== 紀錄檢視 ====================
+    function renderHistoryList() {
+      const box = document.getElementById('adminHistoryList');
+      if (!records.length) {
+        box.innerHTML = '<p class="text-xs text-slate-400">目前尚無回報紀錄</p>';
+        return;
+      }
+      box.innerHTML = records.map(rec => `
+        <div class="border border-slate-200 rounded-xl p-3 bg-slate-50 flex items-center justify-between gap-2">
+          <div>
+            <div class="text-xs font-black text-slate-900">${escapeHtml(rec.shortDate)} ${escapeHtml(rec.weekday)} ${escapeHtml(rec.shift)} · 填報：${escapeHtml(rec.reporter)}</div>
+            <div class="text-[11px] text-slate-500">編號：${escapeHtml(rec.reportId)} · ${escapeHtml(rec.createdAt)}</div>
+          </div>
+          <button type="button" onclick="openReportDetailModal('${escapeAttr(rec.reportId)}')" class="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-bold shrink-0">
+            檢視明細
+          </button>
+        </div>
+      `).join('');
+    }
+
+    async function openReportDetailModal(reportId) {
+      let rec = records.find(r => r.reportId === reportId);
+      if (!rec && config.gasUrl) {
+        try {
+          const sep = config.gasUrl.includes('?') ? '&' : '?';
+          const res = await fetch(`${config.gasUrl}${sep}reportId=${encodeURIComponent(reportId)}`);
+          const data = await res.json();
+          if (data && data.reportId) rec = data;
+        } catch (err) {
+          console.error('查詢遠端明細失敗', err);
+        }
+      }
+
+      if (!rec) {
+        showToast('找不到該筆回報紀錄');
+        return;
+      }
+
+      document.getElementById('detailModalSub').textContent = `單號：${rec.reportId}`;
+      document.getElementById('detailModalTitle').textContent = `${rec.shortDate} ${rec.weekday} ${rec.shift}（${rec.reporter}）`;
+
+      const body = document.getElementById('detailModalBody');
+      const itemsHtml = (rec.items || []).map(it => {
+        const imgs = (it.photos || []).map(src => `<img src="${src}" alt="照片" class="w-20 h-20 object-cover rounded-lg border border-slate-300" />`).join('');
+        return `
+          <div class="bg-white border border-slate-200 rounded-xl p-3 space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-bold text-xs text-slate-900">${it.index}. ${escapeHtml(it.title)} ${it.owner ? `(${escapeHtml(it.owner)})` : ''}</span>
+              <span class="text-xs font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-800">${escapeHtml(it.status)}</span>
+            </div>
+            ${it.note ? `<p class="text-xs text-slate-600">備註：${escapeHtml(it.note)}</p>` : ''}
+            ${imgs ? `<div class="flex flex-wrap gap-2 pt-1">${imgs}</div>` : ''}
+          </div>
+        `;
+      }).join('');
+
+      body.innerHTML = `
+        ${rec.storeNote ? `<div class="bg-white border border-slate-200 rounded-xl p-2.5 text-xs text-slate-700"><strong>備註：</strong>${escapeHtml(rec.storeNote)}</div>` : ''}
+        ${itemsHtml}
+      `;
+
+      document.getElementById('detailModal').classList.remove('hidden');
+    }
+
+    function closeDetailModal() {
+      document.getElementById('detailModal').classList.add('hidden');
+      if (window.location.search.includes('reportId=')) {
+        const clean = window.location.origin + window.location.pathname;
+        window.history.replaceState({}, document.title, clean);
+      }
+    }
+
+    // ==================== 通用工具 ====================
+    function copyTextSafe(text) {
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).catch(() => fallbackCopy(text));
+      } else {
+        fallbackCopy(text);
+      }
+    }
+
+    function fallbackCopy(text) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = document.getElementById('toastBanner');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        el.classList.add('hidden');
+      }, 2500);
+    }
+
+    function escapeHtml(str) {
+      if (str === null || str === undefined) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function escapeAttr(str) {
+      return escapeHtml(str).replace(/'/g, '&#39;');
+    }
+  </script>
+</body>
+</html>
